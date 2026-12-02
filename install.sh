@@ -33,6 +33,8 @@ get login.html            public/denia/login.html
 get widget.js             public/denia/widget.js
 get assets/bg.mp4         public/denia/bg.mp4
 get assets/bg.jpg         public/denia/bg.jpg
+get assets/denia.jpg      public/denia/denia.jpg
+get assets/music.mp3      public/denia/music.mp3
 get inject.html           "$TMP/inject.html"
 get server/DeniaController.php  app/Http/Controllers/DeniaController.php
 get server/DeniaMaintenance.php app/Http/Middleware/DeniaMaintenance.php
@@ -48,11 +50,28 @@ sed -i '/<!-- DENIA LOGIN START -->/,/<!-- DENIA LOGIN END -->/d' "$W"
 sed -i "/<\/body>/e cat $TMP/inject.html" "$W"
 grep -q "DENIA LOGIN START" "$W" || rollback "wrapper.blade.php tidak punya </body>"
 
+# izinkan upload media chat (foto/video/VN) lewat .user.ini milik PHP-FPM
+UI=public/.user.ini; touch "$UI"
+sed -i '/; DENIA START/,/; DENIA END/d' "$UI"
+printf '; DENIA START\nupload_max_filesize = 25M\npost_max_size = 30M\n; DENIA END\n' >> "$UI"
+
+# kunci AI TIDAK ada di GitHub: dikirim lewat variabel DENIA_AI_KEY saat install
+if [ -n "$DENIA_AI_KEY" ]; then
+  DN_URL="${DENIA_AI_URL:-https://api-diezy.clutch.ai.id/ai/deepseek}" DN_KEY="$DENIA_AI_KEY" python3 - <<'PY'
+import json, os
+json.dump({"ai_url": os.environ["DN_URL"], "ai_key": os.environ["DN_KEY"]}, open("storage/app/denia/config.json", "w"))
+PY
+  chmod 600 storage/app/denia/config.json
+  echo "AI aktif (kunci disimpan di server, bukan di GitHub)."
+elif [ ! -f storage/app/denia/config.json ]; then
+  echo "Catatan: DENIA_AI_KEY belum diisi, Chat Bot memakai jawaban bawaan. Pasang ulang dengan: DENIA_AI_KEY=kuncimu bash install.sh"
+fi
+
 # cek sintaks + pastikan route dan class terbaca
 for f in app/Http/Controllers/DeniaController.php app/Http/Middleware/DeniaMaintenance.php routes/base.php app/Http/Kernel.php; do
   php -l "$f" >/dev/null || rollback "sintaks PHP salah di $f"
 done
-chown -R www-data:www-data public/denia storage/app/denia app/Http/Controllers/DeniaController.php app/Http/Middleware/DeniaMaintenance.php 2>/dev/null
+chown -R www-data:www-data public/denia public/.user.ini storage/app/denia app/Http/Controllers/DeniaController.php app/Http/Middleware/DeniaMaintenance.php 2>/dev/null
 php artisan optimize:clear >/dev/null 2>&1
 php artisan route:list --path=denia 2>/dev/null | grep -q "denia/state" || rollback "route /denia tidak terdaftar"
 php -r "require 'vendor/autoload.php'; exit(class_exists('Pterodactyl\\\\Http\\\\Middleware\\\\DeniaMaintenance')?0:1);" || rollback "class middleware tidak terbaca autoload"
