@@ -3,6 +3,10 @@
 # Pemakaian: bash install.sh   (atur REPO_RAW ke repo GitHub-mu; repo cukup berisi install.sh + tema-denia.tar.gz)
 PANEL=/var/www/pterodactyl
 REPO_RAW="${REPO_RAW:-https://raw.githubusercontent.com/asmaniaj5-hue/Tema-denia/main}"
+# Isi kunci AI bawaan di sini supaya install lewat bot (tanpa variabel) langsung aktif.
+# PERHATIAN: kalau repo GitHub kamu publik, kunci ini ikut terlihat orang lain.
+DEFAULT_AI_KEY=""
+DENIA_AI_KEY="${DENIA_AI_KEY:-$DEFAULT_AI_KEY}"
 cd "$PANEL" 2>/dev/null || { echo "Folder panel tidak ada: $PANEL"; exit 1; }
 
 FILES="resources/views/templates/wrapper.blade.php routes/base.php app/Http/Kernel.php"
