@@ -25,7 +25,7 @@ rollback(){
 
 get(){ cp "$SRC/$1" "$2" && [ -s "$2" ] || rollback "file $1 tidak ada di arsip"; }
 
-mkdir -p public/denia storage/app/denia "$TMP/server" "$TMP/src"
+mkdir -p public/denia public/denia/custom storage/app/denia "$TMP/server" "$TMP/src"
 curl -fsSL "$REPO_RAW/tema-denia.tar.gz" -o "$TMP/t.tgz" || rollback "gagal download tema-denia.tar.gz (cek REPO_RAW dan nama file)"
 tar xzf "$TMP/t.tgz" -C "$TMP/src" || rollback "arsip rusak"
 SRC="$TMP/src"
@@ -50,10 +50,10 @@ sed -i '/<!-- DENIA LOGIN START -->/,/<!-- DENIA LOGIN END -->/d' "$W"
 sed -i "/<\/body>/e cat $TMP/inject.html" "$W"
 grep -q "DENIA LOGIN START" "$W" || rollback "wrapper.blade.php tidak punya </body>"
 
-# izinkan upload media chat (foto/video/VN) lewat .user.ini milik PHP-FPM
+# izinkan upload media chat + video/audio tema premium lewat .user.ini milik PHP-FPM
 UI=public/.user.ini; touch "$UI"
 sed -i '/; DENIA START/,/; DENIA END/d' "$UI"
-printf '; DENIA START\nupload_max_filesize = 25M\npost_max_size = 30M\n; DENIA END\n' >> "$UI"
+printf '; DENIA START\nupload_max_filesize = 100M\npost_max_size = 110M\n; DENIA END\n' >> "$UI"
 
 # kunci AI TIDAK ada di GitHub: dikirim lewat variabel DENIA_AI_KEY saat install
 if [ -n "$DENIA_AI_KEY" ]; then
@@ -77,5 +77,6 @@ php artisan route:list --path=denia 2>/dev/null | grep -q "denia/state" || rollb
 php -r "require 'vendor/autoload.php'; exit(class_exists('Pterodactyl\\\\Http\\\\Middleware\\\\DeniaMaintenance')?0:1);" || rollback "class middleware tidak terbaca autoload"
 
 rm -rf "$SNAP" "$TMP"
+echo "Catatan: upload video login maks 90 MB. Pastikan nginx punya client_max_body_size 100m; (default panduan Pterodactyl sudah 100m)."
 echo "Selesai. ID admin utama = 1 (ubah MAIN_ID di app/Http/Controllers/DeniaController.php kalau beda)."
 echo "Buka /auth/login lalu refresh (Ctrl+F5). Lepas tema: bash $PANEL/denia-uninstall.sh"
