@@ -67,6 +67,12 @@ elif [ ! -f storage/app/denia/config.json ]; then
   echo "Catatan: DENIA_AI_KEY belum diisi, Chat Bot memakai jawaban bawaan. Pasang ulang dengan: DENIA_AI_KEY=kuncimu bash install.sh"
 fi
 
+# ffmpeg dipakai untuk mengecilkan video login HD otomatis (opsional, kalau gagal video dipakai apa adanya)
+if ! command -v ffmpeg >/dev/null 2>&1; then
+  echo "Memasang ffmpeg untuk optimasi video login..."
+  (apt-get install -y ffmpeg >/dev/null 2>&1 || yum install -y ffmpeg >/dev/null 2>&1) || echo "Catatan: ffmpeg gagal dipasang otomatis. Pasang manual: apt install ffmpeg (tanpa ini video tidak dikompres)."
+fi
+
 # cek sintaks + pastikan route dan class terbaca
 for f in app/Http/Controllers/DeniaController.php app/Http/Middleware/DeniaMaintenance.php routes/base.php app/Http/Kernel.php; do
   php -l "$f" >/dev/null || rollback "sintaks PHP salah di $f"
@@ -77,6 +83,6 @@ php artisan route:list --path=denia 2>/dev/null | grep -q "denia/state" || rollb
 php -r "require 'vendor/autoload.php'; exit(class_exists('Pterodactyl\\\\Http\\\\Middleware\\\\DeniaMaintenance')?0:1);" || rollback "class middleware tidak terbaca autoload"
 
 rm -rf "$SNAP" "$TMP"
-echo "Catatan: upload video login maks 90 MB. Pastikan nginx punya client_max_body_size 100m; (default panduan Pterodactyl sudah 100m)."
+echo "Catatan: video login maks 300 MB; upload dipotong per bagian kecil jadi tidak kena batas nginx. Disarankan <=30 MB supaya login cepat."
 echo "Selesai. ID admin utama = 1 (ubah MAIN_ID di app/Http/Controllers/DeniaController.php kalau beda)."
 echo "Buka /auth/login lalu refresh (Ctrl+F5). Lepas tema: bash $PANEL/denia-uninstall.sh"
