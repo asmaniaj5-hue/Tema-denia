@@ -54,6 +54,23 @@ sed -i '/<!-- DENIA LOGIN START -->/,/<!-- DENIA LOGIN END -->/d' "$W"
 sed -i "/<\/body>/e cat $TMP/inject.html" "$W"
 grep -q "DENIA LOGIN START" "$W" || rollback "wrapper.blade.php tidak punya </body>"
 
+# pasang widget juga di halaman admin (agar tema ikut berubah)
+A=resources/views/layouts/admin.blade.php
+if [ -f "$A" ]; then
+  [ -f "$A.bak-denia" ] || cp "$A" "$A.bak-denia"
+  sed -i '/<!-- DENIA ADMIN START -->/,/<!-- DENIA ADMIN END -->/d' "$A"
+  python3 - "$A" <<'PY2'
+import sys
+p=sys.argv[1]; s=open(p).read()
+blk='<!-- DENIA ADMIN START -->\n<script src="/denia/widget.js?v=52" charset="utf-8" defer></script>\n<!-- DENIA ADMIN END -->\n'
+i=s.rfind('</body>')
+s=(s[:i]+blk+s[i:]) if i!=-1 else (s+'\n'+blk)
+open(p,'w').write(s)
+PY2
+else
+  echo "PERINGATAN: layouts/admin.blade.php tidak ditemukan, tema belum ikut ke halaman admin"
+fi
+
 # izinkan upload media chat + video/audio tema premium lewat .user.ini milik PHP-FPM
 UI=public/.user.ini; touch "$UI"
 sed -i '/; DENIA START/,/; DENIA END/d' "$UI"
