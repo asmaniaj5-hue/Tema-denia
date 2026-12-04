@@ -1,109 +1,210 @@
 #!/bin/bash
-# Denia Asisten - Tema Login + Chat + Maintenance untuk Pterodactyl
-# Pemakaian: bash install.sh   (atur REPO_RAW ke repo GitHub-mu; repo cukup berisi install.sh + tema-denia.tar.gz)
-PANEL=/var/www/pterodactyl
-REPO_RAW="${REPO_RAW:-https://raw.githubusercontent.com/asmaniaj5-hue/Tema-denia/main}"
-# Isi kunci AI bawaan di sini supaya install lewat bot (tanpa variabel) langsung aktif.
-# PERHATIAN: kalau repo GitHub kamu publik, kunci ini ikut terlihat orang lain.
-DEFAULT_AI_KEY=""
-DENIA_AI_KEY="${DENIA_AI_KEY:-$DEFAULT_AI_KEY}"
-cd "$PANEL" 2>/dev/null || { echo "Folder panel tidak ada: $PANEL"; exit 1; }
+# Installer Tema Denia untuk Pterodactyl.
+# Pakai:  bash <(curl -fsSL https://raw.githubusercontent.com/asmaniaj5-hue/Tema-denia/main/install.sh)
+# Opsional (env): DENIA_AI_KEY, DENIA_AI_URL, PANEL (default /var/www/pterodactyl)
+#
+# Perbaikan dibanding versi lama:
+#  - Lokasi file tema dicari otomatis (login.html boleh di src/, tema-denia/, atau langsung di root arsip),
+#    jadi tidak lagi gagal "cp: cannot stat .../src/login.html".
+#  - Arsip dicek dulu (rusak/kosong -> coba nama file cadangan), semua file wajib diverifikasi sebelum menyentuh panel.
+#  - Izin storage/ & bootstrap/cache dikembalikan ke user web setelah artisan dijalankan
+#    (penyebab panel 503 "tempnam(): file created in the system's temporary directory").
+#  - Kalau ada langkah gagal, semua file panel dikembalikan seperti semula (exit 1).
 
-FILES="resources/views/templates/wrapper.blade.php routes/base.php app/Http/Kernel.php"
-for f in $FILES; do [ -f "$f" ] || { echo "Tidak ditemukan: $f"; exit 1; }; done
-command -v python3 >/dev/null || { echo "python3 diperlukan"; exit 1; }
-command -v php >/dev/null || { echo "php diperlukan"; exit 1; }
+BASE_URL="https://raw.githubusercontent.com/asmaniaj5-hue/Tema-denia/main"
+ARCHIVES="tema-denia.tar.gz tema-denia_tar.gz"
+P="${PANEL:-/var/www/pterodactyl}"
+VER=57
 
-# backup asli (sekali) + snapshot untuk rollback kalau gagal
-for f in $FILES; do [ -f "$f.bak-denia" ] || cp "$f" "$f.bak-denia"; done
-SNAP=$(mktemp -d); TMP=$(mktemp -d)
-for f in $FILES; do mkdir -p "$SNAP/$(dirname $f)"; cp "$f" "$SNAP/$f"; done
+say(){ echo "[denia] $*"; }
+die(){ echo "GAGAL: $*" >&2; exit 1; }
+
+[ "$(id -u)" = 0 ] || die "jalankan sebagai root"
+[ -f "$P/artisan" ] || die "panel tidak ditemukan di $P"
+command -v python3 >/dev/null 2>&1 || die "python3 belum terpasang"
+command -v php >/dev/null 2>&1 || die "php belum terpasang"
+
+TMP=$(mktemp -d) || die "gagal membuat folder sementara"
+BK="/root/denia-backup-$(date +%s)"
+mkdir -p "$BK"
+TOUCHED=0
+cleanup(){ rm -rf "$TMP"; }
+trap cleanup EXIT
+
+# ---------- 1. Ambil sumber tema ----------
+find_src(){
+  # cari folder yang berisi login.html + widget.js + server/ (kedalaman berapa pun)
+  local f d
+  while IFS= read -r f; do
+    d=$(dirname "$f")
+    if [ -f "$d/widget.js" ] && [ -f "$d/server/DeniaController.php" ]; then echo "$d"; return 0; fi
+  done < <(find "$1" -type f -name login.html 2>/dev/null)
+  return 1
+}
+
+SRC=""
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
+if [ -n "$HERE" ] && [ -f "$HERE/login.html" ] && [ -f "$HERE/widget.js" ]; then
+  SRC="$HERE"; say "pakai file lokal di $SRC"
+elif [ -n "$HERE" ] && [ -f "$HERE/tema-denia/login.html" ]; then
+  SRC="$HERE/tema-denia"; say "pakai file lokal di $SRC"
+else
+  for a in $ARCHIVES; do
+    say "mengunduh $a ..."
+    rm -rf "$TMP/dl" "$TMP/x"; mkdir -p "$TMP/dl" "$TMP/x"
+    curl -fsSL --retry 3 --max-time 180 -o "$TMP/dl/$a" "$BASE_URL/$a" || { say "  gagal unduh $a"; continue; }
+    tar -tzf "$TMP/dl/$a" >/dev/null 2>&1 || { say "  $a bukan arsip tar.gz yang valid"; continue; }
+    tar -xzf "$TMP/dl/$a" -C "$TMP/x" 2>/dev/null || { say "  gagal ekstrak $a"; continue; }
+    if S=$(find_src "$TMP/x"); then SRC="$S"; say "  tema ketemu di: ${SRC#$TMP/x/}"; break; fi
+    say "  login.html/widget.js/server tidak ada di $a"
+  done
+fi
+[ -n "$SRC" ] || die "file tema tidak ditemukan di arsip (cek isi repo: harus ada login.html, widget.js, server/, assets/)"
+
+for f in login.html widget.js server/DeniaController.php server/DeniaMaintenance.php server/patch.py server/routes.snippet; do
+  [ -s "$SRC/$f" ] || die "file wajib tidak ada/kosong di arsip: $f"
+done
+
+# ---------- 2. Backup & rollback ----------
+FILES="app/Http/Controllers/DeniaController.php app/Http/Middleware/DeniaMaintenance.php app/Http/Kernel.php routes/base.php resources/views/templates/wrapper.blade.php resources/views/layouts/admin.blade.php public/denia/widget.js public/denia/login.html"
+for f in $FILES; do
+  if [ -f "$P/$f" ]; then mkdir -p "$BK/$(dirname "$f")"; cp -p "$P/$f" "$BK/$f"; fi
+done
+HAD_DENIA_DIR=0; [ -d "$P/public/denia" ] && HAD_DENIA_DIR=1
 
 rollback(){
-  echo "GAGAL: $1 -> mengembalikan file seperti semula"
-  for f in $FILES; do cp "$SNAP/$f" "$f"; done
-  rm -f app/Http/Controllers/DeniaController.php app/Http/Middleware/DeniaMaintenance.php
-  php artisan optimize:clear >/dev/null 2>&1
+  echo "GAGAL: $1 -> mengembalikan file seperti semula" >&2
+  for f in $FILES; do
+    if [ -f "$BK/$f" ]; then cp -p "$BK/$f" "$P/$f"
+    elif [ "$TOUCHED" = 1 ]; then rm -f "$P/$f"; fi
+  done
+  [ "$HAD_DENIA_DIR" = 0 ] && rm -rf "$P/public/denia"
+  fix_perms
+  ( cd "$P" && sudo_web php artisan optimize:clear >/dev/null 2>&1 )
+  echo "Backup: $BK" >&2
   exit 1
 }
 
-get(){ cp "$SRC/$1" "$2" && [ -s "$2" ] || rollback "file $1 tidak ada di arsip"; }
+# user web (nginx / php-fpm / apache)
+WU=$(ps -eo user:32,comm 2>/dev/null | awk '$2 ~ /^(php-fpm|nginx|apache2|httpd)/ && $1!="root"{print $1; exit}')
+[ -n "$WU" ] || WU=www-data
+id "$WU" >/dev/null 2>&1 || WU=www-data
 
-mkdir -p public/denia public/denia/custom storage/app/denia "$TMP/server" "$TMP/src"
-curl -fsSL "$REPO_RAW/tema-denia.tar.gz" -o "$TMP/t.tgz" || rollback "gagal download tema-denia.tar.gz (cek REPO_RAW dan nama file)"
-tar xzf "$TMP/t.tgz" -C "$TMP/src" || rollback "arsip rusak"
-SRC="$TMP/src"
-get login.html            public/denia/login.html
-get widget.js             public/denia/widget.js
-get assets/bg.mp4         public/denia/bg.mp4
-get assets/bg.jpg         public/denia/bg.jpg
-get assets/denia.jpg      public/denia/denia.jpg
-get assets/music.mp3      public/denia/music.mp3
-get inject.html           "$TMP/inject.html"
-get server/DeniaController.php  app/Http/Controllers/DeniaController.php
-get server/DeniaMaintenance.php app/Http/Middleware/DeniaMaintenance.php
-get server/routes.snippet "$TMP/server/routes.snippet"
-get server/patch.py       "$TMP/server/patch.py"
-get uninstall.sh          "$PANEL/denia-uninstall.sh"
+sudo_web(){
+  if command -v runuser >/dev/null 2>&1; then runuser -u "$WU" -- "$@"; else su -s /bin/bash "$WU" -c "$(printf '%q ' "$@")"; fi
+}
 
-python3 "$TMP/server/patch.py" "$PANEL" install || rollback "patch route/Kernel"
+fix_perms(){
+  mkdir -p "$P/storage/framework/cache" "$P/storage/framework/sessions" "$P/storage/framework/views" "$P/storage/logs" "$P/bootstrap/cache" 2>/dev/null
+  chown -R "$WU:$WU" "$P/storage" "$P/bootstrap/cache" 2>/dev/null
+  find "$P/storage" "$P/bootstrap/cache" -type d -exec chmod 775 {} + 2>/dev/null
+  find "$P/storage" "$P/bootstrap/cache" -type f -exec chmod 664 {} + 2>/dev/null
+  [ -d "$P/public/denia" ] && { chown -R "$WU:$WU" "$P/public/denia" 2>/dev/null; chmod -R a+rX "$P/public/denia" 2>/dev/null; }
+  chown "$WU:$WU" "$P/app/Http/Controllers/DeniaController.php" "$P/app/Http/Middleware/DeniaMaintenance.php" 2>/dev/null
+  return 0
+}
 
-# sisipkan widget + tema login ke wrapper (hapus versi lama dulu)
-W=resources/views/templates/wrapper.blade.php
+# ---------- 3. Pasang file ----------
+TOUCHED=1
+say "memasang file tema ..."
+mkdir -p "$P/public/denia" "$P/storage/app/denia" || rollback "tidak bisa membuat folder tema"
+cp -f "$SRC/server/DeniaController.php"  "$P/app/Http/Controllers/DeniaController.php" || rollback "salin DeniaController.php"
+cp -f "$SRC/server/DeniaMaintenance.php" "$P/app/Http/Middleware/DeniaMaintenance.php" || rollback "salin DeniaMaintenance.php"
+cp -f "$SRC/widget.js"  "$P/public/denia/widget.js"  || rollback "salin widget.js"
+cp -f "$SRC/login.html" "$P/public/denia/login.html" || rollback "salin login.html"
+if [ -d "$SRC/assets" ]; then
+  # file aset (bg.mp4, bg.jpg, denia.jpg, music.mp3); jangan timpa kalau sudah dipakai
+  for a in "$SRC"/assets/*; do
+    [ -f "$a" ] || continue
+    [ -f "$P/public/denia/$(basename "$a")" ] || cp -f "$a" "$P/public/denia/" || rollback "salin aset $(basename "$a")"
+  done
+fi
+mkdir -p "$P/public/denia/custom"
+
+# ---------- 4. Route + middleware ----------
+python3 "$SRC/server/patch.py" "$P" install || rollback "patch route/middleware (routes/base.php atau Kernel.php tidak cocok)"
+
+# ---------- 5. Kode tema di halaman login (wrapper) ----------
+W="$P/resources/views/templates/wrapper.blade.php"
+[ -f "$W" ] || rollback "wrapper.blade.php tidak ditemukan"
 sed -i '/<!-- DENIA LOGIN START -->/,/<!-- DENIA LOGIN END -->/d' "$W"
-sed -i "/<\/body>/e cat $TMP/inject.html" "$W"
-grep -q "DENIA LOGIN START" "$W" || rollback "wrapper.blade.php tidak punya </body>"
-
-# pasang widget juga di halaman admin (agar tema ikut berubah)
-A=resources/views/layouts/admin.blade.php
-if [ -f "$A" ]; then
-  [ -f "$A.bak-denia" ] || cp "$A" "$A.bak-denia"
-  sed -i '/<!-- DENIA ADMIN START -->/,/<!-- DENIA ADMIN END -->/d' "$A"
-  python3 - "$A" <<'PY2'
+python3 - "$W" "$VER" <<'PY' || rollback "gagal menyisipkan kode tema ke wrapper.blade.php"
 import sys
-p=sys.argv[1]; s=open(p).read()
-blk='<!-- DENIA ADMIN START -->\n<script src="/denia/widget.js?v=52" charset="utf-8" defer></script>\n<!-- DENIA ADMIN END -->\n'
-i=s.rfind('</body>')
-s=(s[:i]+blk+s[i:]) if i!=-1 else (s+'\n'+blk)
-open(p,'w').write(s)
-PY2
-else
-  echo "PERINGATAN: layouts/admin.blade.php tidak ditemukan, tema belum ikut ke halaman admin"
-fi
-
-# izinkan upload media chat + video/audio tema premium lewat .user.ini milik PHP-FPM
-UI=public/.user.ini; touch "$UI"
-sed -i '/; DENIA START/,/; DENIA END/d' "$UI"
-printf '; DENIA START\nupload_max_filesize = 100M\npost_max_size = 110M\n; DENIA END\n' >> "$UI"
-
-# kunci AI TIDAK ada di GitHub: dikirim lewat variabel DENIA_AI_KEY saat install
-if [ -n "$DENIA_AI_KEY" ]; then
-  DN_URL="${DENIA_AI_URL:-https://api-diezy.clutch.ai.id/ai/deepseek}" DN_KEY="$DENIA_AI_KEY" python3 - <<'PY'
-import json, os
-json.dump({"ai_url": os.environ["DN_URL"], "ai_key": os.environ["DN_KEY"]}, open("storage/app/denia/config.json", "w"))
+p, ver = sys.argv[1], sys.argv[2]
+blk = '''<!-- DENIA LOGIN START -->
+@verbatim
+<script>
+(function(){
+  if(location.pathname.replace(/\\/+$/,'')!=='/auth/login')return;
+  try{var c=window.SiteConfiguration;if(c&&c.recaptcha&&c.recaptcha.enabled)return;}catch(e){}
+  var f=document.createElement('iframe');
+  f.src='/denia/login.html';f.title='Login';f.setAttribute('allow','autoplay');
+  f.style.cssText='position:fixed;top:0;left:0;width:100%;height:100%;border:0;z-index:2147483647;background:#05070d';
+  document.body.appendChild(f);
+})();
+</script>
+@endverbatim
+<script src="/denia/widget.js?v=''' + ver + '''" charset="utf-8" defer></script>
+<!-- DENIA LOGIN END -->
+'''
+s = open(p, encoding='utf-8').read()
+i = s.rfind('</body>')
+s = (s[:i] + blk + s[i:]) if i != -1 else (s + '\n' + blk)
+open(p, 'w', encoding='utf-8').write(s)
 PY
-  chmod 600 storage/app/denia/config.json
-  echo "AI aktif (kunci disimpan di server, bukan di GitHub)."
-elif [ ! -f storage/app/denia/config.json ]; then
-  echo "Catatan: DENIA_AI_KEY belum diisi, Chat Bot memakai jawaban bawaan. Pasang ulang dengan: DENIA_AI_KEY=kuncimu bash install.sh"
+
+# ---------- 6. Halaman admin (opsional) ----------
+A="$P/resources/views/layouts/admin.blade.php"
+if [ -f "$A" ]; then
+  sed -i '/<!-- DENIA ADMIN START -->/,/<!-- DENIA ADMIN END -->/d' "$A"
+  python3 - "$A" "$VER" <<'PY' || rollback "gagal menyisipkan kode tema ke layouts/admin.blade.php"
+import sys
+p, ver = sys.argv[1], sys.argv[2]
+blk = '<!-- DENIA ADMIN START -->\n<script src="/denia/widget.js?v=' + ver + '" charset="utf-8" defer></script>\n<!-- DENIA ADMIN END -->\n'
+s = open(p, encoding='utf-8').read()
+i = s.rfind('</body>')
+s = (s[:i] + blk + s[i:]) if i != -1 else (s + '\n' + blk)
+open(p, 'w', encoding='utf-8').write(s)
+PY
+else
+  say "peringatan: layouts/admin.blade.php tidak ada, tema belum ikut ke halaman admin"
 fi
 
-# ffmpeg dipakai untuk mengecilkan video login HD otomatis (opsional, kalau gagal video dipakai apa adanya)
-if ! command -v ffmpeg >/dev/null 2>&1; then
-  echo "Memasang ffmpeg untuk optimasi video login..."
-  (apt-get install -y ffmpeg >/dev/null 2>&1 || yum install -y ffmpeg >/dev/null 2>&1) || echo "Catatan: ffmpeg gagal dipasang otomatis. Pasang manual: apt install ffmpeg (tanpa ini video tidak dikompres)."
+# ---------- 7. Kunci AI (opsional, digabung ke config.json yang sudah ada) ----------
+if [ -n "$DENIA_AI_KEY" ] || [ -n "$DENIA_AI_URL" ]; then
+  python3 - "$P/storage/app/denia/config.json" <<'PY' || say "peringatan: gagal menulis config.json"
+import json, os, sys
+p = sys.argv[1]
+try: c = json.load(open(p))
+except Exception: c = {}
+if not isinstance(c, dict): c = {}
+if os.environ.get('DENIA_AI_KEY'): c['ai_key'] = os.environ['DENIA_AI_KEY']
+if os.environ.get('DENIA_AI_URL'): c['ai_url'] = os.environ['DENIA_AI_URL']
+json.dump(c, open(p, 'w'), ensure_ascii=False, indent=2)
+PY
+  if ! python3 -c "import json,sys;c=json.load(open(sys.argv[1]));sys.exit(0 if c.get('ai_key') and c.get('ai_url') else 1)" "$P/storage/app/denia/config.json" 2>/dev/null; then
+    say "catatan: Chat Bot AI butuh ai_key DAN ai_url di storage/app/denia/config.json (set DENIA_AI_URL kalau belum)"
+  fi
 fi
 
-# cek sintaks + pastikan route dan class terbaca
-for f in app/Http/Controllers/DeniaController.php app/Http/Middleware/DeniaMaintenance.php routes/base.php app/Http/Kernel.php; do
-  php -l "$f" >/dev/null || rollback "sintaks PHP salah di $f"
-done
-chown -R www-data:www-data public/denia public/.user.ini storage/app/denia app/Http/Controllers/DeniaController.php app/Http/Middleware/DeniaMaintenance.php 2>/dev/null
-php artisan optimize:clear >/dev/null 2>&1
-php artisan route:list --path=denia 2>/dev/null | grep -q "denia/state" || rollback "route /denia tidak terdaftar"
-php -r "require 'vendor/autoload.php'; exit(class_exists('Pterodactyl\\\\Http\\\\Middleware\\\\DeniaMaintenance')?0:1);" || rollback "class middleware tidak terbaca autoload"
+# ---------- 8. Izin + cache (artisan dijalankan sebagai user web, bukan root) ----------
+fix_perms
+cd "$P" || rollback "tidak bisa masuk $P"
+rm -f bootstrap/cache/*.php 2>/dev/null
+for c in view:clear config:clear route:clear cache:clear; do sudo_web php artisan "$c" >/dev/null 2>&1; done
+fix_perms
+PHPV="php$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')-fpm"
+systemctl reload "$PHPV" >/dev/null 2>&1 || systemctl reload php-fpm >/dev/null 2>&1 || true
+systemctl reload nginx >/dev/null 2>&1 || true
 
-rm -rf "$SNAP" "$TMP"
-echo "Catatan: video login maks 300 MB; upload dipotong per bagian kecil jadi tidak kena batas nginx. Disarankan <=30 MB supaya login cepat."
-echo "Selesai. ID admin utama = 1 (ubah MAIN_ID di app/Http/Controllers/DeniaController.php kalau beda)."
-echo "Buka /auth/login lalu refresh (Ctrl+F5). Lepas tema: bash $PANEL/denia-uninstall.sh"
+# ---------- 9. Cek panel masih hidup, kalau error -> rollback ----------
+URL=$(grep -E '^APP_URL=' .env 2>/dev/null | head -1 | cut -d= -f2- | tr -d "\"'" | sed 's#/*$##')
+HOST=$(echo "$URL" | sed -E 's#^https?://##; s#[:/].*##'); [ -n "$HOST" ] || HOST=localhost
+CODE=$(curl -sk --max-time 25 --resolve "$HOST:443:127.0.0.1" --resolve "$HOST:80:127.0.0.1" -o /dev/null -w '%{http_code}' "${URL:-http://$HOST}/auth/login")
+case "$CODE" in
+  2*|3*) ;;
+  *) rollback "panel membalas HTTP $CODE setelah tema dipasang" ;;
+esac
+
+say "Tema Denia terpasang (panel HTTP $CODE). Backup: $BK"
+exit 0
