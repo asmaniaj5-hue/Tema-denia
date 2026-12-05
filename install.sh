@@ -14,7 +14,7 @@
 BASE_URL="https://raw.githubusercontent.com/asmaniaj5-hue/Tema-denia/main"
 ARCHIVES="tema-denia.tar.gz tema-denia_tar.gz"
 P="${PANEL:-/var/www/pterodactyl}"
-VER=57
+VER=60
 
 say(){ echo "[denia] $*"; }
 die(){ echo "GAGAL: $*" >&2; exit 1; }
@@ -136,9 +136,10 @@ blk = '''<!-- DENIA LOGIN START -->
 <script>
 (function(){
   if(location.pathname.replace(/\\/+$/,'')!=='/auth/login')return;
-  try{var c=window.SiteConfiguration;if(c&&c.recaptcha&&c.recaptcha.enabled)return;}catch(e){}
+  var rk='';
+  try{var c=window.SiteConfiguration;if(c&&c.recaptcha&&c.recaptcha.enabled){rk=c.recaptcha.siteKey||'';if(!rk)return;}}catch(e){}
   var f=document.createElement('iframe');
-  f.src='/denia/login.html';f.title='Login';f.setAttribute('allow','autoplay');
+  f.src='/denia/login.html'+(rk?'?rk='+encodeURIComponent(rk):'');f.title='Login';f.setAttribute('allow','autoplay');
   f.style.cssText='position:fixed;top:0;left:0;width:100%;height:100%;border:0;z-index:2147483647;background:#05070d';
   document.body.appendChild(f);
 })();
