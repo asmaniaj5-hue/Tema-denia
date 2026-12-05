@@ -14,7 +14,7 @@
 BASE_URL="https://raw.githubusercontent.com/asmaniaj5-hue/Tema-denia/main"
 ARCHIVES="tema-denia.tar.gz tema-denia_tar.gz"
 P="${PANEL:-/var/www/pterodactyl}"
-VER=60
+VER=61
 
 say(){ echo "[denia] $*"; }
 die(){ echo "GAGAL: $*" >&2; exit 1; }
