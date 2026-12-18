@@ -12,9 +12,9 @@
 #  - Kalau ada langkah gagal, semua file panel dikembalikan seperti semula (exit 1).
 
 BASE_URL="https://raw.githubusercontent.com/asmaniaj5-hue/Tema-denia/main"
-ARCHIVES="tema-denia.tar.gz tema-denia_tar.gz"
+ARCHIVES="tema-denia_tar.gz tema-denia.tar.gz"
 P="${PANEL:-/var/www/pterodactyl}"
-VER=66
+VER=0   # diisi otomatis dari hash widget.js + login.html (lihat bawah)
 
 say(){ echo "[denia] $*"; }
 die(){ echo "GAGAL: $*" >&2; exit 1; }
@@ -52,7 +52,7 @@ else
   for a in $ARCHIVES; do
     say "mengunduh $a ..."
     rm -rf "$TMP/dl" "$TMP/x"; mkdir -p "$TMP/dl" "$TMP/x"
-    curl -fsSL --retry 3 --max-time 180 -o "$TMP/dl/$a" "$BASE_URL/$a" || { say "  gagal unduh $a"; continue; }
+    curl -fsSL --retry 3 --max-time 180 -o "$TMP/dl/$a" "$BASE_URL/$a?nocache=$(date +%s)" || { say "  gagal unduh $a"; continue; }
     tar -tzf "$TMP/dl/$a" >/dev/null 2>&1 || { say "  $a bukan arsip tar.gz yang valid"; continue; }
     tar -xzf "$TMP/dl/$a" -C "$TMP/x" 2>/dev/null || { say "  gagal ekstrak $a"; continue; }
     if S=$(find_src "$TMP/x"); then SRC="$S"; say "  tema ketemu di: ${SRC#$TMP/x/}"; break; fi
@@ -60,6 +60,11 @@ else
   done
 fi
 [ -n "$SRC" ] || die "file tema tidak ditemukan di arsip (cek isi repo: harus ada login.html, widget.js, server/, assets/)"
+
+# versi cache-buster otomatis: berubah tiap isi widget.js / login.html berubah
+VER=$(cat "$SRC/widget.js" "$SRC/login.html" 2>/dev/null | md5sum | cut -c1-10)
+[ -n "$VER" ] || VER=$(date +%s)
+say "versi tema: $VER"
 
 for f in login.html widget.js server/DeniaController.php server/DeniaMaintenance.php server/patch.py server/routes.snippet; do
   [ -s "$SRC/$f" ] || die "file wajib tidak ada/kosong di arsip: $f"
@@ -139,7 +144,7 @@ blk = '''<!-- DENIA LOGIN START -->
   var rk='';
   try{var c=window.SiteConfiguration;if(c&&c.recaptcha&&c.recaptcha.enabled){rk=c.recaptcha.siteKey||'';if(!rk)return;}}catch(e){}
   var f=document.createElement('iframe');
-  f.src='/denia/login.html'+(rk?'?rk='+encodeURIComponent(rk):'');f.title='Login';f.setAttribute('allow','autoplay');
+  f.src='/denia/login.html?v=''' + ver + '''&'+(rk?'rk='+encodeURIComponent(rk):'');f.title='Login';f.setAttribute('allow','autoplay');
   f.style.cssText='position:fixed;top:0;left:0;width:100%;height:100%;border:0;z-index:2147483647;background:#05070d';
   document.body.appendChild(f);
 })();
@@ -183,10 +188,10 @@ if os.environ.get('DENIA_AI_KEY'): c['ai_key'] = os.environ['DENIA_AI_KEY']
 if os.environ.get('DENIA_AI_URL'): c['ai_url'] = os.environ['DENIA_AI_URL']
 json.dump(c, open(p, 'w'), ensure_ascii=False, indent=2)
 PY
-  if ! python3 -c "import json,sys;c=json.load(open(sys.argv[1]));sys.exit(0 if c.get('ai_key') and c.get('ai_url') else 1)" "$P/storage/app/denia/config.json" 2>/dev/null; then
-    say "catatan: Chat Bot AI butuh ai_key DAN ai_url di storage/app/denia/config.json (set DENIA_AI_URL kalau belum)"
-  fi
 fi
+
+# ---- AI multi-provider (Nova + Claude Pro + Worm) ----
+PANEL="$P" bash "$SRC/set-ai.sh" || say "peringatan: gagal mengisi pengaturan AI"
 
 # ---------- 8. Izin + cache (artisan dijalankan sebagai user web, bukan root) ----------
 fix_perms
@@ -206,6 +211,13 @@ case "$CODE" in
   2*|3*) ;;
   *) rollback "panel membalas HTTP $CODE setelah tema dipasang" ;;
 esac
+
+# cek file yang benar-benar disajikan web server = file tema baru (kalau beda berarti ada cache di server/Cloudflare)
+NEWSUM=$(md5sum "$P/public/denia/widget.js" | cut -c1-32)
+SERVED=$(curl -sk --max-time 25 --resolve "$HOST:443:127.0.0.1" --resolve "$HOST:80:127.0.0.1" "${URL:-http://$HOST}/denia/widget.js?v=$VER" 2>/dev/null | md5sum | cut -c1-32)
+if [ "$NEWSUM" = "$SERVED" ]; then say "cek: widget.js yang disajikan panel sudah versi terbaru (v$VER) OK"
+else say "peringatan: widget.js yang disajikan panel BEDA dengan yang terpasang -> bersihkan cache Cloudflare/nginx, lalu buka panel pakai Ctrl+F5"; fi
+say "Kalau tampilan di HP/browser belum berubah: hapus cache browser atau buka lewat tab incognito (Cloudflare bisa menyimpan file lama)."
 
 say "Tema Denia terpasang (panel HTTP $CODE). Backup: $BK"
 exit 0
