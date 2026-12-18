@@ -42,7 +42,7 @@ find_src(){
   return 1
 }
 
-SRC=""
+SRC=""; FALLBACK=""
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
 if [ -n "$HERE" ] && [ -f "$HERE/login.html" ] && [ -f "$HERE/widget.js" ]; then
   SRC="$HERE"; say "pakai file lokal di $SRC"
@@ -55,9 +55,18 @@ else
     curl -fsSL --retry 3 --max-time 180 -o "$TMP/dl/$a" "$BASE_URL/$a?nocache=$(date +%s)" || { say "  gagal unduh $a"; continue; }
     tar -tzf "$TMP/dl/$a" >/dev/null 2>&1 || { say "  $a bukan arsip tar.gz yang valid"; continue; }
     tar -xzf "$TMP/dl/$a" -C "$TMP/x" 2>/dev/null || { say "  gagal ekstrak $a"; continue; }
-    if S=$(find_src "$TMP/x"); then SRC="$S"; say "  tema ketemu di: ${SRC#$TMP/x/}"; break; fi
+    if S=$(find_src "$TMP/x"); then
+      say "  tema ketemu di: ${S#$TMP/x/}"
+      if [ -f "$S/set-ai.sh" ]; then SRC="$S"; break; fi
+      if [ -z "$FALLBACK" ]; then
+        say "  $a versi lama (tanpa set-ai.sh), coba arsip lain dulu ..."
+        FALLBACK="$TMP/keep"; rm -rf "$FALLBACK"; mkdir -p "$FALLBACK"; cp -a "$S/." "$FALLBACK/"
+      fi
+      continue
+    fi
     say "  login.html/widget.js/server tidak ada di $a"
   done
+  [ -n "$SRC" ] || { [ -n "$FALLBACK" ] && SRC="$FALLBACK" && say "pakai arsip versi lama (pengaturan AI diisi bawaan installer)"; }
 fi
 [ -n "$SRC" ] || die "file tema tidak ditemukan di arsip (cek isi repo: harus ada login.html, widget.js, server/, assets/)"
 
@@ -191,7 +200,26 @@ PY
 fi
 
 # ---- AI multi-provider (Nova + Claude Pro + Worm) ----
-PANEL="$P" bash "$SRC/set-ai.sh" || say "peringatan: gagal mengisi pengaturan AI"
+if [ -f "$SRC/set-ai.sh" ]; then
+  PANEL="$P" bash "$SRC/set-ai.sh" || say "peringatan: gagal mengisi pengaturan AI"
+else
+  # set-ai.sh tidak ada di arsip -> isi bawaan langsung dari installer (tidak menimpa nilai yang sudah ada)
+  C="$P/storage/app/denia/config.json"
+  python3 - "$C" "$SRC/server/ai-defaults.json" <<'PY' || say "peringatan: gagal mengisi pengaturan AI"
+import json, sys
+p, dfl = sys.argv[1], sys.argv[2]
+try: c = json.load(open(p))
+except Exception: c = {}
+if not isinstance(c, dict): c = {}
+try: d = json.load(open(dfl))
+except Exception: d = {"nova_url": "https://api.yonz.cloud", "nova_key": "yonzapi-404", "cuki_key": ""}
+for k, v in d.items():
+    if v and not c.get(k): c[k] = v
+json.dump(c, open(p, 'w'), ensure_ascii=False, indent=2)
+print('AI: nova=%s worm=%s' % ('aktif' if c.get('nova_key') else 'mati', 'aktif' if c.get('cuki_key') else 'mati'))
+PY
+  chown --reference="$P/artisan" "$P/storage/app/denia/config.json" 2>/dev/null || true
+fi
 
 # ---------- 8. Izin + cache (artisan dijalankan sebagai user web, bukan root) ----------
 fix_perms
