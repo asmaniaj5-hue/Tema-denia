@@ -57,16 +57,16 @@ else
     tar -xzf "$TMP/dl/$a" -C "$TMP/x" 2>/dev/null || { say "  gagal ekstrak $a"; continue; }
     if S=$(find_src "$TMP/x"); then
       say "  tema ketemu di: ${S#$TMP/x/}"
-      if [ -f "$S/set-ai.sh" ]; then SRC="$S"; break; fi
+      if grep -q policePost "$S/server/DeniaController.php"; then SRC="$S"; break; fi
       if [ -z "$FALLBACK" ]; then
-        say "  $a versi lama (tanpa set-ai.sh), coba arsip lain dulu ..."
+        say "  $a versi lama (tanpa Police AI), coba arsip lain dulu ..."
         FALLBACK="$TMP/keep"; rm -rf "$FALLBACK"; mkdir -p "$FALLBACK"; cp -a "$S/." "$FALLBACK/"
       fi
       continue
     fi
     say "  login.html/widget.js/server tidak ada di $a"
   done
-  [ -n "$SRC" ] || { [ -n "$FALLBACK" ] && SRC="$FALLBACK" && say "pakai arsip versi lama (pengaturan AI diisi bawaan installer)"; }
+  [ -n "$SRC" ] || { [ -n "$FALLBACK" ] && SRC="$FALLBACK" && say "pakai arsip versi lama (BELUM ada Police AI, unggah tema-denia_tar.gz terbaru ke repo)"; }
 fi
 [ -n "$SRC" ] || die "file tema tidak ditemukan di arsip (cek isi repo: harus ada login.html, widget.js, server/, assets/)"
 
@@ -247,5 +247,6 @@ if [ "$NEWSUM" = "$SERVED" ]; then say "cek: widget.js yang disajikan panel suda
 else say "peringatan: widget.js yang disajikan panel BEDA dengan yang terpasang -> bersihkan cache Cloudflare/nginx, lalu buka panel pakai Ctrl+F5"; fi
 say "Kalau tampilan di HP/browser belum berubah: hapus cache browser atau buka lewat tab incognito (Cloudflare bisa menyimpan file lama)."
 
+if grep -q policePost "$P/app/Http/Controllers/DeniaController.php"; then say "Police AI: terpasang (ketik /help di chat global)"; else say "peringatan: Police AI BELUM ada di file yang terpasang"; fi
 say "Tema Denia terpasang (panel HTTP $CODE). Backup: $BK"
 exit 0
