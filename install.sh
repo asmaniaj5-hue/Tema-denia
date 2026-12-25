@@ -125,6 +125,7 @@ mkdir -p "$P/public/denia" "$P/storage/app/denia" || rollback "tidak bisa membua
 cp -f "$SRC/server/DeniaController.php"  "$P/app/Http/Controllers/DeniaController.php" || rollback "salin DeniaController.php"
 cp -f "$SRC/server/DeniaMaintenance.php" "$P/app/Http/Middleware/DeniaMaintenance.php" || rollback "salin DeniaMaintenance.php"
 cp -f "$SRC/widget.js"  "$P/public/denia/widget.js"  || rollback "salin widget.js"
+python3 "$SRC/server/lang.py" "$P" || say "peringatan: teks Activity Police AI gagal ditambahkan"
 cp -f "$SRC/login.html" "$P/public/denia/login.html" || rollback "salin login.html"
 if [ -d "$SRC/assets" ]; then
   # file aset (bg.mp4, bg.jpg, denia.jpg, music.mp3); jangan timpa kalau sudah dipakai
