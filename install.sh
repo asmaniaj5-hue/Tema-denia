@@ -249,5 +249,6 @@ else say "peringatan: widget.js yang disajikan panel BEDA dengan yang terpasang 
 say "Kalau tampilan di HP/browser belum berubah: hapus cache browser atau buka lewat tab incognito (Cloudflare bisa menyimpan file lama)."
 
 if grep -q policePost "$P/app/Http/Controllers/DeniaController.php"; then say "Police AI: terpasang (ketik /help di chat global)"; else say "peringatan: Police AI BELUM ada di file yang terpasang"; fi
+bash "$SRC/cepat.sh" || echo "peringatan: pengaturan PHP-FPM dilewati"
 say "Tema Denia terpasang (panel HTTP $CODE). Backup: $BK"
 exit 0
